@@ -61,6 +61,9 @@ export default withAuth(
         const { pathname, searchParams } = req.nextUrl;
         if (pathname === "/api/indexer/webhook") return true;
         if (pathname === "/api/mcp" || pathname.startsWith("/api/mcp/")) return true;
+        // Vlot.AI-fork: /api/vlot checkt zelf een Bearer-token (VLOT_ADMIN_TOKEN) en antwoordt zonder
+        // dat token met 404 (src/app/api/vlot, src/lib/vlot/config.ts).
+        if (pathname.startsWith("/api/vlot/")) return true;
         //   • /.well-known/* — MCP clients probe /.well-known/oauth-protected-resource and
         //     /.well-known/oauth-authorization-server before connecting, to discover whether
         //     the server wants OAuth. Nothing serves those paths here, so the correct answer
