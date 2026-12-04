@@ -52,7 +52,17 @@ async function gebruikVan(feature: string): Promise<Gebruik> {
   };
 }
 
-function start(soort: Taak["soort"], werk: () => Promise<{ resultaat: unknown; serpAanroepen: number }>): Taak {
+/**
+ * Start een taak op de achtergrond. Wie een taak ophaalt, behandelt elke status behalve `bezig`
+ * als definitief. Daarom wordt eerst het verbruik bepaald en gaan daarna status, resultaat en
+ * verbruik in één keer op de taak, zonder `await` ertussen. `verbruik` is alleen voor de test
+ * te vervangen.
+ */
+export function start(
+  soort: Taak["soort"],
+  werk: () => Promise<{ resultaat: unknown; serpAanroepen: number }>,
+  verbruik: (feature: string) => Promise<Gebruik> = gebruikVan,
+): Taak {
   opruimen();
   const taak: Taak = { id: randomUUID(), soort, status: "bezig", gestart: new Date().toISOString() };
   taken.set(taak.id, taak);
@@ -60,11 +70,12 @@ function start(soort: Taak["soort"], werk: () => Promise<{ resultaat: unknown; s
   void withCallContext({ userId: null, feature, captureBodies: false }, async () => {
     try {
       const { resultaat, serpAanroepen } = await werk();
-      Object.assign(taak, { status: "klaar", resultaat, klaar: new Date().toISOString() });
-      taak.gebruik = { ...(await gebruikVan(feature)), serpAanroepen };
+      // Lukt het opvragen van het verbruik niet, dan blijft de taak klaar, zonder verbruik.
+      const gebruik = await verbruik(feature).then((g) => ({ ...g, serpAanroepen }), () => undefined);
+      Object.assign(taak, { status: "klaar", resultaat, gebruik, klaar: new Date().toISOString() });
     } catch (e) {
-      Object.assign(taak, { status: "mislukt", fout: e instanceof Error ? e.message : String(e), klaar: new Date().toISOString() });
-      taak.gebruik = await gebruikVan(feature).catch(() => undefined);
+      const gebruik = await verbruik(feature).catch(() => undefined);
+      Object.assign(taak, { status: "mislukt", fout: e instanceof Error ? e.message : String(e), gebruik, klaar: new Date().toISOString() });
     }
   });
   return taak;
