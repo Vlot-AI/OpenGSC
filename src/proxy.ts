@@ -7,9 +7,10 @@
 // because a per-request database lookup on the gate that fronts every request is a cost with no
 // matching benefit. See docs/ARCHITECTURE.md §6.
 
-import { withAuth } from "next-auth/middleware";
-import { NextResponse } from "next/server";
+import { withAuth, type NextRequestWithAuth } from "next-auth/middleware";
+import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
 import { passwordSessionRevoked } from "./lib/auth/sessionRevocation";
+import { dichtBijAlleenApi } from "./lib/vlot/alleenApi";
 
 /**
  * The header the matched path travels on.
@@ -40,7 +41,7 @@ export function withRouteHeader(req: { headers: Headers; nextUrl: { pathname: st
   return headers;
 }
 
-export default withAuth(
+const withSession = withAuth(
   function proxy(req) {
     return NextResponse.next({ request: { headers: withRouteHeader(req) } });
   },
@@ -109,7 +110,7 @@ export default withAuth(
   }
 );
 
-// Protect all routes except /login, /api/auth/* and the anonymously fetchable assets.
+// Pass the session gate without a check: /login, /api/auth/* and the anonymously fetchable assets.
 // robots.txt is one of those assets on purpose: a redirect to the login page instead of
 // the file reads to a crawler as a broken/garbage robots.txt, and the noindex pair
 // (layout.tsx + next.config.ts) needs crawlers fetching pages, not being bounced.
@@ -121,8 +122,26 @@ export default withAuth(
 // without a login. Now only a file in the site root (`/logo.svg`, `/favicon.ico`) is exempt; the
 // nested public assets either need no exemption (`/partners/*` is only shown after login) or are
 // let through by name in `authorized` above (`/icons/`, the manifest, the service worker).
+//
+// Vlot.AI-fork: deze paden stonden eerst buiten de matcher, zodat de proxy er nooit voor liep. Nu
+// loopt hij er wel voor, zodat VLOT_ALLEEN_API ook deze paden kan sluiten. Met de schakelaar uit
+// gaan ze ongemoeid door, net als voorheen.
+const WITHOUT_GATE = /^\/(?:login(?:\/|$)|api\/auth\/|robots\.txt$|_next\/image|[^/]+\.svg$|[^/]+\.png$|[^/]+\.ico$)/;
+
+export default async function proxy(req: NextRequest, event: NextFetchEvent) {
+  const { pathname } = req.nextUrl;
+  // Vlot.AI-fork: met VLOT_ALLEEN_API=1 is alleen /api/vlot/ open; al het andere is een 404, ook
+  // de paden die hierboven zonder sessie door mogen (src/lib/vlot/alleenApi.ts). Standaard uit.
+  if (dichtBijAlleenApi(pathname)) return new NextResponse(null, { status: 404 });
+  if (WITHOUT_GATE.test(pathname)) return NextResponse.next();
+  // withAuth sets `req.nextauth` itself before it calls the function above.
+  return withSession(req as NextRequestWithAuth, event);
+}
+
+// Vlot.AI-fork: alles behalve de gebouwde bestanden in /_next/static/. Daar zit geen serverlogica
+// achter en een pagina vraagt er veel tegelijk op. Wat zonder poort door mag: zie WITHOUT_GATE.
 export const config = {
   matcher: [
-    "/((?!login(?:/|$)|api/auth/|robots\\.txt$|_next/static/|_next/image|[^/]+\\.svg$|[^/]+\\.png$|[^/]+\\.ico$).*)",
+    "/((?!_next/static/).*)",
   ],
 };
