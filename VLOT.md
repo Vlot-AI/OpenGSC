@@ -18,7 +18,8 @@ Vlot Beheer gebruikt alleen twee modules, als dienst voor het team (SEO-optimali
 | `src/lib/vlot/config.ts` | provider-sleutels uit de serveromgeving, token-check, keuze van concurrenten |
 | `src/lib/vlot/taken.ts` | SERP → scrapen → analyse/briefing op de achtergrond; verbruik uit de providerlog |
 | `src/app/api/vlot/[...pad]/route.ts` | `POST /api/vlot/analyse`, `POST /api/vlot/briefing`, `GET /api/vlot/taken/{id}`, `GET /api/vlot/stand` |
-| `src/proxy.ts` | `/api/vlot/` langs de sessie-poort (de route controleert zelf het token) |
+| `src/lib/vlot/alleenApi.ts` | schakelaar `VLOT_ALLEEN_API` (zie hieronder) |
+| `src/proxy.ts` | `/api/vlot/` langs de sessie-poort (de route controleert zelf het token); met `VLOT_ALLEEN_API` is de rest dicht |
 
 Upstream stuurt provider-sleutels vanuit de browser mee. Via `/api/vlot` gebeurt dat nooit: de sleutels
 staan alleen in de omgeving van deze server.
@@ -32,8 +33,24 @@ staan alleen in de omgeving van deze server.
 | `VLOT_SERP_PROVIDER`, `VLOT_SERP_API_KEY`, `VLOT_SERP_BASE_URL` | zoekresultaten (bijv. `serper`, `dataforseo`); zonder: concurrenten zelf opgeven |
 | `VLOT_FIRECRAWL_KEY` | optioneel, terugval bij scrapen |
 | `VLOT_TAAL`, `VLOT_LAND` | standaard `nl` |
+| `VLOT_ALLEEN_API` | `1` of `true`: alleen `/api/vlot/` open, al het andere een 404 (zie hieronder). Standaard uit |
 
 Plus de gewone variabelen van OpenGSC (`DATABASE_URL`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, Google-login).
+
+## Alleen `/api/vlot` open
+
+Met `VLOT_ALLEEN_API=1` geeft deze server op elk pad behalve `/api/vlot/` een 404. Dat gebeurt in
+`src/proxy.ts`, vóór de sessie-poort. Het geldt dus ook voor de paden die OpenGSC anders zonder sessie
+openzet: de loginpagina en `/api/auth`, deelpagina's (`/share/`, `/api/reports/share/`), de widget
+(`/embed/`, `/api/public/`), MCP (`/api/mcp`), de extensie-API (`/api/ext/`), uitnodigingen (`/join`,
+`/api/team/accept`), de indexer-webhook en `/.well-known/`. Alleen de gebouwde bestanden in
+`/_next/static/` blijven bereikbaar; daar zit geen serverlogica achter. Er is geen health-route.
+
+- Standaard staat de schakelaar uit en werkt alles zoals voorheen.
+- De schakelaar zit in de app zelf, dus ook via een SSH-tunnel is de interface dan dicht. Wie de
+  interface nodig heeft, zet hem tijdelijk uit of draait OpenGSC lokaal.
+- De achtergrondtaken van OpenGSC (de schedulers in `src/instrumentation.ts`) blijven draaien. Daar is
+  geen variabele voor; uitzetten vraagt een codewijziging.
 
 ## Kosten
 
