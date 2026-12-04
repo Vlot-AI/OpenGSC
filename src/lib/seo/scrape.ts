@@ -5,12 +5,50 @@
 
 import { extractMainContent } from "./readability";
 import { loggedFetch, type CallHandle } from "@/lib/providerLog/log";
-import { safeFetch, type SafeFetchResponse } from "@/lib/security/safeFetch";
+import {
+  assertSafeTarget,
+  safeFetch,
+  SafeFetchError,
+  type SafeFetchErrorCode,
+  type SafeFetchResponse,
+} from "@/lib/security/safeFetch";
 
 // Only the Firecrawl calls in this file are logged as provider calls. Everything else here goes
 // out through `safeFetch` to the customer's own target sites, which nobody bills for and which
 // would swamp the provider log with the one thing it is not about — so this module is
 // deliberately absent from the enumeration in providerModules.test.ts.
+
+// ─── Which targets may reach a fallback ─────────────────────────────────────────
+// Crawl4AI and Firecrawl fetch the URL themselves, without the address check `safeFetch` does.
+// Crawl4AI runs next to this app, so a URL that check refuses (localhost, the container network,
+// cloud metadata) would still be loaded from inside the host network, and Firecrawl would be sent
+// internal host names. Such a URL therefore never goes to a fallback, whatever failed first.
+//
+// These codes say "this target is not allowed", as opposed to "this fetch did not work". A
+// dns_failed belongs here as well: a name the host cannot resolve may well resolve inside the
+// container network (a service name), which is exactly the place a fallback must not reach.
+const REFUSED_TARGET: ReadonlySet<SafeFetchErrorCode> = new Set<SafeFetchErrorCode>([
+  "invalid_url",
+  "unsupported_protocol",
+  "credentials_not_allowed",
+  "private_address",
+  "dns_failed",
+]);
+
+/** The refusal code when `error` means the target itself is not allowed, otherwise null. */
+function refusal(error: unknown): SafeFetchErrorCode | null {
+  return error instanceof SafeFetchError && REFUSED_TARGET.has(error.code) ? error.code : null;
+}
+
+/** Checks the target before anything is fetched. Null when it may be fetched, by any route. */
+async function refusedTarget(url: string): Promise<SafeFetchErrorCode | null> {
+  try {
+    await assertSafeTarget(url);
+    return null;
+  } catch (error) {
+    return refusal(error) ?? "invalid_url";
+  }
+}
 
 export interface ScrapedPage {
   url: string;
@@ -161,6 +199,8 @@ export interface StructureResult {
 // Fetch a single page (own site or competitor) and return its H1-H6 structure with a real
 // per-section word count — used by the Landing-flow "under my page" import.
 export async function scrapeStructure(url: string, firecrawlKey?: string): Promise<StructureResult> {
+  const refused = await refusedTarget(url);
+  if (refused) return { url, ok: false, via: "failed", title: "", nodes: [], totalWords: 0, error: refused };
   try {
     const res = await safeFetch(url, {
       headers: {
@@ -179,6 +219,9 @@ export async function scrapeStructure(url: string, firecrawlKey?: string): Promi
     const title = titleMatch ? decodeEntities(stripTags(titleMatch[1])) : "";
     return { url, ok: true, via: "fetch", title, nodes, totalWords: nodes.reduce((s, n) => s + n.words, 0) };
   } catch (e) {
+    // Refused on the way, e.g. a redirect into the local network: a fallback would follow it unchecked.
+    const refusedOnTheWay = refusal(e);
+    if (refusedOnTheWay) return { url, ok: false, via: "failed", title: "", nodes: [], totalWords: 0, error: refusedOnTheWay };
     const c4a = crawl4aiConfig();
     if (c4a) {
       let call: CallHandle | undefined;
@@ -366,9 +409,14 @@ async function crawl4aiFetch(url: string, cfg: { baseUrl: string; token: string 
 }
 
 export async function scrapePage(url: string, firecrawlKey?: string): Promise<ScrapedPage> {
+  const refused = await refusedTarget(url);
+  if (refused) return failed(url, refused);
   try {
     return await directFetch(url);
   } catch (e) {
+    // Refused on the way, e.g. a redirect into the local network: a fallback would follow it unchecked.
+    const refusedOnTheWay = refusal(e);
+    if (refusedOnTheWay) return failed(url, refusedOnTheWay);
     const c4a = crawl4aiConfig();
     if (c4a) {
       try {

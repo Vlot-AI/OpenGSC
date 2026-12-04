@@ -15,6 +15,7 @@ Vlot Beheer gebruikt alleen twee modules, als dienst voor het team (SEO-optimali
 
 | Bestand | |
 | --- | --- |
+| `src/lib/seo/scrape.ts` | geen terugval naar Crawl4AI of Firecrawl voor een adres dat de SSRF-controle weigert |
 | `src/lib/vlot/config.ts` | provider-sleutels uit de serveromgeving, token-check, keuze van concurrenten |
 | `src/lib/vlot/taken.ts` | SERP → scrapen → analyse/briefing op de achtergrond; verbruik uit de providerlog |
 | `src/app/api/vlot/[...pad]/route.ts` | `POST /api/vlot/analyse`, `POST /api/vlot/briefing`, `GET /api/vlot/taken/{id}`, `GET /api/vlot/stand` |
@@ -44,5 +45,5 @@ limieten af; deze dienst kent geen budget.
 ## Testen
 
 ```bash
-npx tsx --test src/lib/vlot/config.test.ts
+npx tsx --test src/lib/vlot/*.test.ts src/lib/security/safeFetch.test.ts src/lib/seo/scrape.test.ts
 ```
